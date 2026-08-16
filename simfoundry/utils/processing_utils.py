@@ -52,8 +52,20 @@ def annotate(image_source: np.ndarray, boxes_xyxy: np.ndarray, phrases: List[str
     if labels is not None and logits is not None:
         labels = [f"{phrase}:{logit:.2f}" for phrase, logit in zip(phrases, logits)]
 
-    bbox_annotator = sv.BoxAnnotator(color_lookup=sv.ColorLookup.INDEX)
-    label_annotator = sv.LabelAnnotator(color_lookup=sv.ColorLookup.INDEX)
+    # `color_lookup` moved into annotator constructors at different times:
+    # supervision 0.18 accepts it for LabelAnnotator but not BoxAnnotator,
+    # while newer releases accept it for both. Keep this helper compatible
+    # with either API instead of forcing an environment-wide package upgrade.
+    def _make_annotator(annotator_cls):
+        try:
+            return annotator_cls(color_lookup=sv.ColorLookup.INDEX)
+        except TypeError as exc:
+            if "color_lookup" not in str(exc):
+                raise
+            return annotator_cls()
+
+    bbox_annotator = _make_annotator(sv.BoxAnnotator)
+    label_annotator = _make_annotator(sv.LabelAnnotator)
     annotated_frame = cv2.cvtColor(image_source, cv2.COLOR_RGB2BGR)
     annotated_frame = bbox_annotator.annotate(scene=annotated_frame, detections=detections)
     annotated_frame = label_annotator.annotate(scene=annotated_frame, detections=detections, labels=labels)

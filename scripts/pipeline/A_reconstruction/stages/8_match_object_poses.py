@@ -588,8 +588,12 @@ def main(cfg):
         
                 # from IPython import embed; embed()
 
-        # Potentially load FoundationPose if requested
+        # Potentially load FoundationPose or Any6D if requested.
         use_foundationpose = cfg.s8_pose.use_foundationpose
+        use_any6d = cfg.s8_pose.get("use_any6d", False)
+        if use_foundationpose and use_any6d:
+            raise ValueError("s8_pose.use_foundationpose and s8_pose.use_any6d are mutually exclusive")
+
         if use_foundationpose:
             import nvdiffrast.torch as dr
             from estimater import FoundationPose, ScorePredictor, PoseRefinePredictor
@@ -672,6 +676,50 @@ def main(cfg):
                 )
                 top_info["tf_y_up"] = foundationpose_tf_rt * tf_y_up
                 top_info["tf_z_up"] = foundationpose_tf_rt
+        elif use_any6d:
+            any6d_dir = f"{REPO_DIR}/deps/Any6D"
+            any6d_foundationpose_dir = f"{any6d_dir}/foundationpose"
+            # Any6D imports its patched FoundationPose as top-level modules.
+            # Put these paths first so the FoundationPose-only dependency does
+            # not shadow Any6D's bundled implementation.
+            for dependency_path in (any6d_foundationpose_dir, any6d_dir):
+                if dependency_path in sys.path:
+                    sys.path.remove(dependency_path)
+                sys.path.insert(0, dependency_path)
+
+            from estimater import Any6D
+
+            # Keep the textured GLB and its PBR material. The Open3D-to-OBJ
+            # bridge used by FoundationPose discards this material.
+            canonical_mesh_any6d = trimesh.load(
+                canonical_mesh_fpath, force="mesh", process=True
+            )
+            debug_dir = f"{out_dir}/debug/{img_name}"
+            os.makedirs(debug_dir, exist_ok=True)
+            est = Any6D(
+                symmetry_tfs=None,
+                mesh=canonical_mesh_any6d,
+                debug_dir=debug_dir,
+                debug=1,
+            )
+            any6d_tf = est.register_any6d(
+                K=K.astype(float),
+                rgb=rgb_resized_unpadded,
+                depth=depth,
+                ob_mask=mask_resized_unpadded.astype(bool),
+                iteration=int(cfg.s8_pose.get("any6d_refine_iter", 5)),
+                name=img_name,
+                refinement=bool(cfg.s8_pose.get("any6d_scale_refinement", False)),
+                axis_align=True,
+                coarse_est=bool(cfg.s8_pose.get("any6d_coarse_scale_estimation", False)),
+            )
+            any6d_tf_rt = transformation.RigidTransformation(
+                scale=np.ones(3),
+                rot=any6d_tf[:3, :3],
+                t=any6d_tf[:3, 3],
+            )
+            top_info["tf_y_up"] = any6d_tf_rt * tf_y_up
+            top_info["tf_z_up"] = any6d_tf_rt
 
         # Update mesh
         mesh_updated = deepcopy(canonical_mesh)

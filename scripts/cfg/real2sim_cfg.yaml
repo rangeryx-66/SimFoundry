@@ -246,6 +246,10 @@ s8_pose:          # env: simfoundry
   n_samples: 20
   use_foundationpose: true
   est_refine_iter: 5  # Number of refinement iterations for FoundationPose
+  use_any6d: false
+  any6d_refine_iter: 5
+  any6d_scale_refinement: false
+  any6d_coarse_scale_estimation: false
   object_indices: null  # null = all, or [1,2] for selective streaming/reruns
   canonicalize_front: true      # VLM front-pick; rotates mesh front to +Z before fitting
   front_pick_model: gemini-2.5-flash
@@ -304,6 +308,7 @@ s10_sim:          # env: simfoundry
   object_indices: null
   parallel_workers: 2
   collision_method: coacd
+  use_local_physics: false  # true: deterministic local mass/friction fallback; no Gemini client
   hull_count: 32
   n_submesh: 10
 s11_physics:      # env: simfoundry

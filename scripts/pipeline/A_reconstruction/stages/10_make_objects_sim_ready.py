@@ -58,6 +58,26 @@ def load_mesh_as_trimesh(mesh_path: str) -> trimesh.Trimesh:
     return tm
 
 
+def estimate_local_physics(obj_phrase: str, volume_m3: float) -> tuple[float, float]:
+    """Return conservative mass/friction values without a remote VLM call."""
+    phrase = obj_phrase.lower()
+    density, friction = 900.0, 0.5
+    if any(token in phrase for token in ("ceramic", "bowl", "cup")):
+        density, friction = 1800.0, 0.45
+    elif any(token in phrase for token in ("wood", "spoon")):
+        density, friction = 650.0, 0.5
+    elif any(token in phrase for token in ("tongs", "metal")):
+        density, friction = 1200.0, 0.4
+    elif any(token in phrase for token in ("carton", "milk", "oat")):
+        density, friction = 700.0, 0.55
+    elif any(token in phrase for token in ("bottle", "jar", "spice", "oil")):
+        density, friction = 1000.0, 0.45
+    # Generated meshes can be non-watertight or overly solid. Bound the result to
+    # a stable tabletop-object range while still preserving size ordering.
+    mass = float(np.clip(volume_m3 * density, 0.02, 5.0))
+    return mass, friction
+
+
 def process_articulated_object(
     obj_name: str,
     urdf_path: str,
@@ -187,20 +207,27 @@ def import_rigid_scene_object(
     volume_m3: float,
     rigid_scale: float,
 ) -> dict:
-    result = vlm(
-        prompt=prompt_object_mass_friction(
-            obj_phrase=obj_phrase,
-            bounding_box_cm=obb_extent * 100,
-            volume_cm=volume_m3 * (100 ** 3),
-        ),
-        image_paths=img_fpath,
-        temperature=0,
-        top_p=0,
-        seed=0,
-        print_results=True,
-    )
-    result_json = parse_json_response(vlm.get_result_text(result))
-    mass, friction = result_json["mass"], result_json["friction"]
+    if cfg.s10_sim.get("use_local_physics", False):
+        mass, friction = estimate_local_physics(obj_phrase, volume_m3)
+        logger.info(
+            "Using local physical defaults for %s: mass=%.4f kg, friction=%.3f",
+            obj_phrase, mass, friction,
+        )
+    else:
+        result = vlm(
+            prompt=prompt_object_mass_friction(
+                obj_phrase=obj_phrase,
+                bounding_box_cm=obb_extent * 100,
+                volume_cm=volume_m3 * (100 ** 3),
+            ),
+            image_paths=img_fpath,
+            temperature=0,
+            top_p=0,
+            seed=0,
+            print_results=True,
+        )
+        result_json = parse_json_response(vlm.get_result_text(result))
+        mass, friction = result_json["mass"], result_json["friction"]
 
     rigid_collision_method = cfg.s10_sim.get("collision_method", "coacd")
     import_custom_object(
@@ -254,12 +281,15 @@ def main(cfg):
     logger.info(f"Output directory: {out_dir}")
     logger.info("="*60)
 
-    # Create VLM for physical property annotation
-    vlm = Gemini(
-        project=cfg.gcloud_project,
-        location="global",
-        model=vlm_model,
-    )
+    # Avoid constructing a remote client when deterministic local physical
+    # defaults are requested by the Codex pipeline.
+    vlm = None
+    if not cfg.s10_sim.get("use_local_physics", False):
+        vlm = Gemini(
+            project=cfg.gcloud_project,
+            location="global",
+            model=vlm_model,
+        )
 
     # Load articulation classification from step 7b
     articulation_info_path = f"{cfg.s8b_articulate_objects.out_dir}/object_classification.json"

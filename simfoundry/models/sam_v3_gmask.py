@@ -21,6 +21,7 @@ import cv2
 import glob
 import hydra
 from hydra import initialize_config_dir
+from simfoundry import CHECKPOINT_DIR
 
 # turn on tfloat32 for Ampere GPUs
 # https://pytorch.org/docs/stable/notes/cuda.html#tensorfloat-32-tf32-on-ampere-devices
@@ -47,15 +48,25 @@ class SAM3(torch.nn.Module):
 
         # Load SAM model
         bpe_path = f"{SAM3_ROOT}/sam3/assets/bpe_simple_vocab_16e6.txt.gz"
+        local_checkpoint = os.environ.get(
+            "SIMFOUNDRY_SAM3_CHECKPOINT",
+            os.path.join(CHECKPOINT_DIR, "sam3.pt"),
+        )
+        checkpoint_path = local_checkpoint if os.path.isfile(local_checkpoint) else None
         if video:
             assert self.device == "cuda", "Must set device=cuda when using SAM3 video model!"
             gpus_to_use = range(torch.cuda.device_count()) if n_video_devices == -1 else n_video_devices
-            model = build_sam3_video_predictor(gpus_to_use=gpus_to_use)
+            model = build_sam3_video_predictor(
+                gpus_to_use=gpus_to_use,
+                checkpoint_path=checkpoint_path,
+            )
         else:
             raw_model = build_sam3_image_model(
                 bpe_path=bpe_path,
                 device=self.device,
                 enable_inst_interactivity=True,
+                checkpoint_path=checkpoint_path,
+                load_from_HF=checkpoint_path is None,
             )
             model = Sam3Processor(
                 raw_model,

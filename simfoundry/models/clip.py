@@ -8,6 +8,7 @@
 # (https://github.com/cremebrule/digital-cousins). NVIDIA modifications are licensed
 # under Apache-2.0; the adapted upstream portions remain subject to the terms above.
 
+import os
 import numpy as np
 import torch
 import torchvision
@@ -57,7 +58,11 @@ class CLIPEncoder(VisualEncoder, TextEncoder):
             f"Got invalid clip backbone name: {backbone_name}. Valid options are: {self.EMBEDDING_DIMS.keys()}"
         self.backbone_name = backbone_name
 
-        self.backbone, _ = clip.load(backbone_name, device=device)
+        self.backbone, _ = clip.load(
+            backbone_name,
+            device=device,
+            download_root=os.environ.get("SIMFOUNDRY_CLIP_CACHE"),
+        )
         self.backbone.eval()
         self.backbone.to(self.device)
 

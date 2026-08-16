@@ -43,6 +43,7 @@ UPSAMPLE_MODELS = {
     "gemini-3-pro-image",
     "gpt",
     "flux",
+    "manual",
 }
 
 from simfoundry import CFG_DIR
@@ -134,6 +135,12 @@ def main(cfg):
         # Flux prompt is object-specific; format it inside the per-object loop.
         upsample_prompt = None
         infill_prompt = None
+    elif model_name == "manual":
+        # Codex imagegen batch handoff.  The reviewed images are generated
+        # together before this stage and placed in s6_upsample/manual_input.
+        model = None
+        ratios[(1536, 1024)] = {"ratio": 1.5}
+        upsample_prompt = None
     else:
         raise NotImplementedError
 
@@ -330,9 +337,19 @@ def main(cfg):
             if model_name == "flux"
             else upsample_prompt
         )
-        upsampled_img, result  = call_image_editing_model(
-            model, model_name, obj_phrase, infilled_img_fpath, cfg, current_upsample_prompt, task="upsample"
-        )
+        if model_name == "manual":
+            manual_img_fpath = Path(out_dir) / "manual_input" / filename
+            if not manual_img_fpath.exists():
+                raise FileNotFoundError(
+                    f"Missing reviewed imagegen completion for iteration {idx}: {manual_img_fpath}"
+                )
+            upsampled_img = Image.open(manual_img_fpath).convert("RGB")
+            result = None
+            logger.info("Using reviewed imagegen completion: %s", manual_img_fpath)
+        else:
+            upsampled_img, result  = call_image_editing_model(
+                model, model_name, obj_phrase, infilled_img_fpath, cfg, current_upsample_prompt, task="upsample"
+            )
         upsampled_img_fpath = f"{out_dir}/upsampled/{img_name}.png"
         upsampled_img.save(upsampled_img_fpath)
 

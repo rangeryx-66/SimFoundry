@@ -528,6 +528,7 @@ REMOVAL_MODELS = {
     "gemini-2.5-flash-image",
     "gemini-3-pro-image",
     "flux",
+    "manual",
 }
 
 DETECTION_MODELS = {
@@ -907,6 +908,14 @@ def main(cfg):
             dtype=torch.bfloat16,
             device="cuda",
         )
+    elif removal_model_name == "manual":
+        # Codex imagegen handoff: keep the official SAM/depth pipeline, but let an
+        # externally edited image be dropped in for each iteration.  The 3:2
+        # resolution matches the built-in image generator's landscape output.
+        class ManualRemovalBackend:
+            IMAGE_SHAPES = {(1536, 1024)}
+
+        removal_model = ManualRemovalBackend()
     else:
         raise NotImplementedError
 
@@ -1027,6 +1036,10 @@ def main(cfg):
             max_sequence_length=512,
             **upsample_kwargs,
         ))
+    elif removal_model_name == "manual":
+        # Do not ask a second model to reinterpret the canonical image before
+        # segmentation.  This preserves exact pixels and camera geometry.
+        upsampled_obj_img_raw = resized_padded_img
     else:
         raise NotImplementedError
 
@@ -1839,6 +1852,16 @@ def main(cfg):
                         max_sequence_length=512,
                         **removal_kwargs,
                     ))
+                elif removal_model_name == "manual":
+                    manual_fpath = Path(out_dir) / "manual_object_removal" / f"iter_{current_iteration}.png"
+                    if not manual_fpath.exists():
+                        logger.error(
+                            "Manual imagegen output is required at %s; generated the input at %s",
+                            manual_fpath,
+                            annotated_removal_image_fpath,
+                        )
+                        break
+                    removed_obj_img_raw = np.array(Image.open(manual_fpath).convert("RGB"))
                 else:
                     raise NotImplementedError
                 # Resize to expected resolution (FLUX/Gemini may return slightly different dimensions)
